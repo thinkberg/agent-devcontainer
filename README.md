@@ -690,6 +690,14 @@ Mask a full directory:
 "source=${localWorkspaceFolder}/.devcontainer/empty.d,target=${localWorkspaceFolder}/sources,type=bind,readonly"
 ```
 
+**Warning:** A mask on one file holds only while the file on the host
+stays the same file. If the host replaces the file while the container
+runs, the mask is gone and the container reads the new content. Many
+editors replace the file when they save it, and `mv` and `rm` followed
+by `cp` do the same. For a secret file that you edit on the host, put
+the file in a directory of its own and mask the directory. You can then
+replace the files in that directory at any time.
+
 **Warning:** Do not use `type=tmpfs` or `type=volume` as a mask. Podman
 copies the masked files into mounts of these types. The mask then shows
 the secrets.

@@ -87,6 +87,9 @@
     // same change. NOTE: bind targets resolve symlinks — a mask on a symlink
     // lands on its target. Examples:
     //   ,"source=${localWorkspaceFolder}/.devcontainer/empty,target=${localWorkspaceFolder}/.env,type=bind,readonly"
+    // A FILE mask is gone as soon as the host replaces the file (an editor's
+    // save by rename, mv, rm + cp): a secret file you edit on the host goes
+    // in a directory of its own, and the directory gets the mask.
     // Mask a whole DIRECTORY by binding empty.d/ over it (dcc up creates
     // it). NOT type=tmpfs/volume — podman copies the underlying contents
     // up into those by default, exposing exactly what the mask should hide:
