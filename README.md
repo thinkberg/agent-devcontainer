@@ -89,7 +89,7 @@ Step 2: Edit the copied files. The files are part of your project:
 | File | Change |
 |------|--------|
 | `.devcontainer/dcc.conf` | The subnet, the host devices, and the database settings (see below). |
-| `.devcontainer/devcontainer.json` | The secret masks, the SMB shares (see below), other features, and environment variables. |
+| `.devcontainer/devcontainer.json` | The secret masks, the SMB shares (see below), project features, and environment variables. |
 | `.devcontainer/Dockerfile` | Other tools, in the marked section. |
 | `.devcontainer/allowlist.txt` | The domains that the agent can connect to. |
 | `.devcontainer/setup-project.sh` | Optional. Your project setup (venv, `npm ci`, …). Make it executable. |
@@ -165,6 +165,7 @@ the signing key or the logins. These are per project.
 
 ```bash
 dcc           # builds the image, starts the container, opens a shell
+              # (the first project on a host builds the shared base image too)
 claude        # log in once: open the URL in your HOST browser
 codex login --device-auth  # Codex: open the URL in your HOST browser
 ```
@@ -220,7 +221,8 @@ both agents.
 | `dcc attach <cmd>`   | Run `<cmd>` in the container, not a shell. Example: `dcc attach claude` or `dcc attach codex`. |
 | `dcc up <cmd>`       | Start the container and the database, then run `<cmd>`. Use this in scripts. Binds the `DEVICES` that are present, recreates the container from its image when that set or `devcontainer.json` changed since it was created. When the devcontainer CLI misses the container start and waits for ever ([devcontainers/cli#1269](https://github.com/devcontainers/cli/issues/1269)), dcc notices after 20 s and reruns it. |
 | `dcc down`           | Stop the container and the database. All data stays.                  |
-| `dcc rebuild [--no-cache]` | Build a new image and container, prune the images earlier rebuilds left behind. Reuse cached layers unless `--no-cache` is given, which pulls the base image again and reinstalls build-time tools. The database does not change. Refuses to start with less than 10 GB free in the podman store (`DCC_MIN_FREE_GB` changes the limit). |
+| `dcc rebuild [--no-cache]` | Build a new image and container, prune the images earlier rebuilds left behind. Reuse cached layers unless `--no-cache` is given, which runs each step of the project's `Dockerfile` again. The shared base image does not change (see `dcc base`). The database does not change. Refuses to start with less than 10 GB free in the podman store (`DCC_MIN_FREE_GB` changes the limit). |
+| `dcc base [--no-cache]` | Build the base image that all projects share (see [The shared base image](#the-shared-base-image)). Run it from any directory. |
 | `dcc update`         | Update `.devcontainer` from the template on GitHub, keep the configuration. Then `dcc rebuild`. |
 | `dcc seed [project]` | Copy the agent settings from a project that exists (name or directory), not the tokens. Without an argument, the command asks. |
 | `dcc db reset`       | Remove the database and its data.                                     |
@@ -271,6 +273,35 @@ update then writes `<file>.conflict` with the new template version for
 each configuration file that differs, and records the version. If you
 know the template commit the project started from, `dcc update --since
 <commit>` merges instead.
+
+## The shared base image
+
+Each project image starts from one local image, `localhost/dcc-base`.
+The base image contains the tools that all projects use: node, gh,
+Claude Code, Codex and the firewall tools. Podman stores these layers
+one time for all projects (approximately 2.3 GB), not one time for each
+project. The definition is in `base/` in this repository.
+
+- `dcc up` builds the base image when the host does not have it.
+- `dcc base` builds it again. This installs the current Claude Code.
+  `dcc base --no-cache` also pulls Ubuntu again and installs the current
+  Codex.
+- Then run `dcc rebuild` in each project. A project that you do not
+  rebuild keeps the layers of the old base image, and the disk holds
+  both.
+- To pin Codex, change `CODEX_VERSION` in `base/.devcontainer/Dockerfile`.
+  The pin applies to all projects.
+- A project `Dockerfile` adds only project tools and the policy files.
+  Podman also stores a project step one time for all projects when the
+  lines above it are the same. Thus the Chrome block is the first block:
+  keep it first.
+- A feature in the `devcontainer.json` of a project is installed again
+  at each rebuild, and stored for that project only. Put a feature that
+  all your projects use into `base/.devcontainer/devcontainer.json`.
+- A project with a `Dockerfile` from before the base image (`FROM
+  mcr.microsoft.com/…`) operates as before. `dcc update` merges the new
+  `FROM` line and removes the three features. If you changed these lines,
+  the update writes a `.conflict` file.
 
 ## Use the optional database
 
@@ -791,8 +822,8 @@ engine: [template/harness/README.md](template/harness/README.md).
   [devcontainers/features](https://github.com/devcontainers/features), and
   [devcontainers/images](https://github.com/devcontainers/images) — the
   dev container specification and the tools that `dcc` uses. The node,
-  python and github-cli features and the Ubuntu base image come from
-  there.
+  python and github-cli features and the Ubuntu image below the shared
+  base image come from there.
 
 The other hardening comes from a private project:
 

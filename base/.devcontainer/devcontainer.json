@@ -1,0 +1,16 @@
+// Build configuration of the shared base image (dcc base). Never started as
+// a container: the features are the point — podman does not cache the
+// devcontainer CLI's features stage, so in a project they would be installed
+// and stored again per project and per rebuild.
+{
+  "name": "dcc-base",
+  "build": { "dockerfile": "Dockerfile" },
+  // as in the projects: the features install for this user
+  "containerUser": "root",
+  "remoteUser": "vscode",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+  }
+}

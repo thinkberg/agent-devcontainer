@@ -130,16 +130,16 @@
     //,"TEST_DATABASE_URL": "postgresql://test:test@postgres:5432/test"
   },
 
+  // node, gh and Claude Code are in the base image (dcc base), not here: a
+  // feature listed here is installed again on every rebuild and stored per
+  // project. Separate the entries with a comma.
   "features": {
-    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
-    "ghcr.io/devcontainers/features/github-cli:1": {},
-    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
     // project toolchains as needed, e.g.:
-    //,"ghcr.io/devcontainers/features/python:1": { "version": "3.13", "installTools": false }
+    //"ghcr.io/devcontainers/features/python:1": { "version": "3.13", "installTools": false }
     // Graft: a code graph the agent queries in place of grep (README 'Use Graft').
-    // A feature, not the Dockerfile: node arrives after the Dockerfile runs; this
-    // one installs after node, at build time, root-owned like claude itself
-    //,"ghcr.io/devcontainers-extra/features/npm-package:1": { "package": "@nanonets/graft", "version": "0.18.0" }
+    // A feature: installs with the base image's node, at build time,
+    // root-owned like claude itself
+    //"ghcr.io/devcontainers-extra/features/npm-package:1": { "package": "@nanonets/graft", "version": "0.18.0" }
   },
 
   // pid 1 is entry.sh (Dockerfile ENTRYPOINT): firewall as root before

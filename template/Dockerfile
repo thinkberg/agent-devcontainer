@@ -1,18 +1,22 @@
-# Restricted dev container for coding agents. Node, gh and Claude come from
-# devcontainer features; Codex is installed below. A database, if any, runs as
-# a sidecar service (see dcc), not in here.
-FROM mcr.microsoft.com/devcontainers/base:ubuntu24.04
-
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ipset iptables dnsutils jq curl ca-certificates python3 bubblewrap \
-    && rm -rf /var/lib/apt/lists/*
-
-ARG CODEX_VERSION=latest
-RUN curl -fsSL https://chatgpt.com/codex/install.sh \
-        | env CODEX_RELEASE="$CODEX_VERSION" CODEX_NON_INTERACTIVE=1 \
-              CODEX_INSTALL_DIR=/usr/local/bin CODEX_HOME=/usr/local/lib/codex sh
+# Restricted dev container for coding agents. The base image holds what every
+# project shares — node, gh, Claude Code, Codex and the firewall's tools — and
+# is built once per host (`dcc base`; dcc up builds it when it is missing).
+# This file adds the project's tools and its policy. A database, if any, runs
+# as a sidecar service (see dcc), not in here.
+FROM localhost/dcc-base:latest
 
 # ---- project tools (edit freely) ------------------------------------------
+# headless chrome (Google's deb; Ubuntu's apt "chromium" is a snap stub).
+# amd64 only. Keep this block first: podman stores a step once for all
+# projects only while every line above it is the same. Launch with
+# --no-sandbox: Chrome's own sandbox dies at sys_chroot (podman's seccomp
+# gates chroot on CAP_SYS_CHROOT, dropped by --cap-drop=ALL); the container
+# is the sandbox. See --shm-size and the *_SKIP_* env in devcontainer.json.
+# fonts-noto-cjk: CJK text renders as boxes without it; add fonts-noto-color-emoji
+# or fonts-noto-core for emoji / other scripts the same way:
+# RUN curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+#     && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/chrome.deb fonts-noto-cjk \
+#     && rm -rf /tmp/chrome.deb /var/lib/apt/lists/* /etc/apt/sources.list.d/google-chrome* /etc/cron.daily/google-chrome
 # client for the postgres sidecar:
 # RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client \
 #     && rm -rf /var/lib/apt/lists/*
@@ -22,16 +26,6 @@ RUN curl -fsSL https://chatgpt.com/codex/install.sh \
 # ARG HUGO_VERSION=0.163.2
 # RUN curl -fsSL "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.tar.gz" \
 #         | tar -xz -C /usr/local/bin hugo
-# headless chrome (Google's deb; Ubuntu's apt "chromium" is a snap stub and
-# node/playwright arrive after this Dockerfile). amd64 only. Launch with
-# --no-sandbox: Chrome's own sandbox dies at sys_chroot (podman's seccomp
-# gates chroot on CAP_SYS_CHROOT, dropped by --cap-drop=ALL); the container
-# is the sandbox. See --shm-size and the *_SKIP_* env in devcontainer.json.
-# fonts-noto-cjk: CJK text renders as boxes without it; add fonts-noto-color-emoji
-# or fonts-noto-core for emoji / other scripts the same way:
-# RUN curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
-#     && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/chrome.deb fonts-noto-cjk \
-#     && rm -rf /tmp/chrome.deb /var/lib/apt/lists/* /etc/apt/sources.list.d/google-chrome* /etc/cron.daily/google-chrome
 # watermarks-remover (README 'Use watermarks-remover'): the PostToolUse hook
 # the harness runs after every file write (rule watermarks, live as soon as
 # the checkout is in the image), the HTTP service the remove-ai-marks skill
@@ -66,7 +60,7 @@ RUN rm -rf /usr/local/lib/harness/tests \
     && ln -s /usr/local/lib/harness/harness.py /usr/local/bin/harness
 
 # NOTE: the firewall script name must stay unique — the claude-code feature
-# installs its own /usr/local/bin/init-firewall.sh after this Dockerfile runs
+# put its own /usr/local/bin/init-firewall.sh into the base image
 COPY allowlist.txt /etc/devcontainer-allowlist.txt
 COPY devcontainer-firewall.sh entry.sh setup-workspace.sh cc-allow.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/devcontainer-firewall.sh /usr/local/bin/entry.sh \

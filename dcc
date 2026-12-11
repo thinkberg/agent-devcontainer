@@ -13,11 +13,19 @@
 #                      configured, + the dcc.conf DEVICES that are present;
 #                      recreated from its image when devcontainer.json or
 #                      that device set changed), optionally run cmd afterwards
+#   dcc base [--no-cache]
+#                       build the image all projects start FROM
+#                      (localhost/dcc-base: node, gh, Claude Code, Codex),
+#                      stored once for all of them; dcc up builds it when it
+#                      is missing. Again = the current Claude Code; --no-cache:
+#                      pull Ubuntu again and rerun every step (Codex too).
+#                      Then dcc rebuild in each project. Runs anywhere
 #   dcc rebuild [--no-cache]
 #                       recreate the dev container (new image, fresh firewall)
 #                      and prune the images earlier rebuilds left untagged;
 #                      the database and its data are untouched. --no-cache:
-#                      pull the base image again and rerun every build step.
+#                      rerun every build step of the project's Dockerfile
+#                      (not of the shared base image: dcc base).
 #                      Refuses below 10 GB free in the podman store
 #                      (DCC_MIN_FREE_GB)
 #   dcc update [--since REV]
@@ -59,7 +67,39 @@ set -euo pipefail
 
 ENGINE=podman
 # readlink -f: keep the template path correct when invoked via a symlink on PATH
-TEMPLATE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/template"
+HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+TEMPLATE=$HERE/template
+BASE=localhost/dcc-base:latest   # the FROM of template/Dockerfile
+
+from() { awk 'toupper($1)=="FROM"{print $2; exit}' "$1"; }   # ponytail: first FROM only, no --platform/stage aliases
+
+build_base() {   # $HERE/base: the Dockerfile plus the features, which podman
+    # never caches (buildah keys that layer on the CLI's per-run temp dir) —
+    # here they are built once per host, not once per project and rebuild
+    echo "building $BASE (shared by all dcc projects)" >&2
+    npx --yes @devcontainers/cli build --docker-path "$ENGINE" \
+        --workspace-folder "$HERE/base" --image-name "$BASE" "$@" >&2
+}
+
+prune() {   # untagged images off the devcontainers base only: every dcc image
+    # is one, nothing else on the host qualifies. Layers a tagged image still
+    # uses stay
+    echo "pruned $($ENGINE image prune -f --filter label=dev.containers.id=base-ubuntu | wc -l) layers of old dev container images"
+}
+
+if [ "${1:-}" = base ]; then
+    case "$#:${2:-}" in
+        1:) build_base ;;
+        2:--no-cache)   # podman builds FROM the local copy (pull policy missing):
+                        # a stale Ubuntu stays stale without the pull
+                        $ENGINE pull "$(from "$HERE/base/.devcontainer/Dockerfile")"
+                        build_base --no-cache ;;
+        *) echo "usage: dcc base [--no-cache]" >&2; exit 1 ;;
+    esac
+    prune
+    echo "$BASE built — now: dcc rebuild in each project (a project keeps the layers of the old base until then)"
+    exit 0
+fi
 
 if [ "${1:-}" = init ]; then
     name="${2:?usage: dcc init <name>}"
@@ -213,7 +253,7 @@ up() {
         # Same image, other mounts: an override config naming the container's
         # image spares the CLI's build. Podman never caches that build's
         # features stage (buildah keys the layer on the CLI's per-run temp
-        # dir), so a build reinstalls node, gh and claude-code. The image
+        # dir), so a build reinstalls the project's features. The image
         # carries the host uid already, hence no uid step either
         # The image's devcontainer.metadata label holds the devcontainer.json it
         # was built from, and the CLI merges that into every container it
@@ -237,6 +277,9 @@ up() {
                        console.log(JSON.stringify(c))' "$($ENGINE inspect "$CTR" -f '{{.ImageName}}')" >"$cfg"
         set -- --remove-existing-container --override-config "$cfg" --update-remote-user-uid-default never "$@"
     fi
+    # the shared base image, on a host that has none yet (an image the
+    # project names itself, e.g. a Dockerfile from before dcc base, is its own)
+    [ "$(from "$ROOT/.devcontainer/Dockerfile")" != "$BASE" ] || $ENGINE image exists "$BASE" || build_base
     ensure_db
     hang_watch & local wd=$! rc=0
     npx --yes @devcontainers/cli up --docker-path "$ENGINE" \
@@ -301,16 +344,15 @@ case "$1" in
                  1:--no-cache)   # the CLI pairs --no-cache with --pull only under BuildKit;
                                 # podman builds FROM the local copy (pull policy
                                 # missing), so a stale base stays stale without this.
-                                # ponytail: first FROM only, no --platform/stage aliases
-                                $ENGINE pull "$(awk 'toupper($1)=="FROM"{print $2; exit}' "$ROOT/.devcontainer/Dockerfile")"
+                                # The shared base is local only: dcc base renews it
+                                b=$(from "$ROOT/.devcontainer/Dockerfile")
+                                [ "$b" = "$BASE" ] || $ENGINE pull "$b"
                                 set -- --build-no-cache ;;
                  *) echo "usage: dcc rebuild [--no-cache]" >&2; exit 1 ;;
              esac
              rm -f "$CHROME_DIR"/*.sock; up --remove-existing-container "$@"   # a new container starts with chrome off
-             # the replaced image pair (vsc-<name>-<hash>, -uid) stays behind untagged,
-             # ~2 GB per rebuild. Dangling images off the devcontainers base only:
-             # every dcc image is one, nothing else on the host qualifies
-             echo "pruned $($ENGINE image prune -f --filter label=dev.containers.id=base-ubuntu | wc -l) layers of old dev container images" ;;
+             # the replaced image pair (vsc-<name>-<hash>, -uid) stays behind untagged
+             prune ;;
     update)  shift   # bootstrap: a project from before the script existed gets it from the template
              [ -x "$ROOT/.devcontainer/update" ] || cp -p "$TEMPLATE/update" "$ROOT/.devcontainer/update"
              exec "$ROOT/.devcontainer/update" "$@" ;;
@@ -432,5 +474,5 @@ case "$1" in
         running "$CTR" || up
         exec_in "$@"
         ;;
-    *) echo "usage: dcc [attach [cmd…]|up [cmd…]|rebuild [--no-cache]|update|down|db reset|allow <domain|ip>|chrome [on|off|status]|watermarks [on|off|status]|approve <plan> [--scope g…]|approve-release <repo> <pr>|check|harness [on|advisory|off|status]|fw|root|init <name>|seed [project]]" >&2; exit 1 ;;
+    *) echo "usage: dcc [attach [cmd…]|up [cmd…]|rebuild [--no-cache]|base [--no-cache]|update|down|db reset|allow <domain|ip>|chrome [on|off|status]|watermarks [on|off|status]|approve <plan> [--scope g…]|approve-release <repo> <pr>|check|harness [on|advisory|off|status]|fw|root|init <name>|seed [project]]" >&2; exit 1 ;;
 esac
