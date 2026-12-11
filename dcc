@@ -83,8 +83,16 @@ build_base() {   # $HERE/base: the Dockerfile plus the features, which podman
 
 prune() {   # untagged images off the devcontainers base only: every dcc image
     # is one, nothing else on the host qualifies. Layers a tagged image still
-    # uses stay
-    echo "pruned $($ENGINE image prune -f --filter label=dev.containers.id=base-ubuntu | wc -l) layers of old dev container images"
+    # uses stay. The steps of a build that is still running are untagged too
+    # (seen: one project's rebuild pruned 63 layers during another's build),
+    # so not while one runs — ours has ended here, any match is another
+    # project's or the IDE's. until: the build that starts between the check
+    # and the prune; what a skip or the 10 minutes leave, the next prune takes
+    if pgrep -f "@devcontainers/cli (up|build)|/devcontainer (up|build)|$ENGINE build|buildah" >/dev/null; then
+        echo "another dev container build is running: old images not pruned (the next dcc rebuild or dcc base does it)"
+        return 0
+    fi
+    echo "pruned $($ENGINE image prune -f --filter label=dev.containers.id=base-ubuntu --filter until=10m | wc -l) layers of old dev container images"
 }
 
 if [ "${1:-}" = base ]; then
